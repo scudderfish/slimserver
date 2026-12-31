@@ -63,6 +63,12 @@ sub handler {
 		my $service = $params->{pref_api_type} || 'lastfm';
 		my $serviceHandler;
 
+		# The default ListenBrainz API URL is stored as empty string to keep the
+		# account ID stable
+		if ( $service eq 'listenbrainz' && ($params->{pref_api_url} || '') =~ m{^https?://api\.listenbrainz\.org/?$}i ) {
+			$params->{pref_api_url} = '';
+		}
+
 		my $duplicateAccount = grep {
 			$_->{username} eq $params->{pref_username}
 				&& $_->{api_type} eq $service

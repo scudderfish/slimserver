@@ -36,7 +36,10 @@ my $failures = 0;
 sub _apiUrl {
 	my ($self, $url) = @_;
 
-	$url = $self->account->{api_url} . '/' . $url if $url !~ m{^https?://} && blessed $self;
+	if ($url !~ m{^https?://} && blessed $self) {
+		my $api_url = $self->account->{api_url} || API_URL;
+		$url = $api_url . '/' . $url;
+	}
 
 	# Normalize ListenBrainz endpoint to always end with /1/submit-listens
 	# Remove everything after /1/ and add the correct endpoint
@@ -49,15 +52,6 @@ sub _apiUrl {
 	$uri->path($path);
 
 	return $uri->as_string;
-}
-
-sub new {
-	my ($class, $client, $account) = @_;
-
-	# Set default API URL if not provided
-	$account->{api_url} ||= API_URL;
-
-	return $class->SUPER::new($client, $account);
 }
 
 sub getMetadata {

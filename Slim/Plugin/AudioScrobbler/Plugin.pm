@@ -71,6 +71,25 @@ $prefs->migrate(1, sub {
 	1;
 });
 
+# Migration from version 1 to 2: the ListenBrainz default API URL must not be
+# stored in the account (it became part of the account ID). Player account
+# selections are intentionally left untouched and need to be updated manually.
+$prefs->migrate(2, sub {
+	my $accounts = $prefs->get('accounts') || [];
+	my $changed = 0;
+
+	for my $account ( @{$accounts} ) {
+		if ( ($account->{api_type} || '') eq 'listenbrainz'
+			&& ($account->{api_url} || '') =~ m{^https?://api\.listenbrainz\.org/?$}i ) {
+			$account->{api_url} = '';
+			$changed++;
+		}
+	}
+
+	$prefs->set('accounts', $accounts) if $changed;
+	1;
+});
+
 my $log = Slim::Utils::Log->addLogCategory( {
 	category     => 'plugin.audioscrobbler',
 	defaultLevel => 'ERROR',
@@ -864,7 +883,7 @@ sub jiveSettingsMenu {
 	for my $account (@$accounts) {
 		my $item = {
 			text    => sprintf('%s (%s)', $account->{username}, cstring($client, 'PLUGIN_AUDIOSCROBBLER_' . uc($account->{api_type}))),
-			radio   => ($selected eq $account->{username} && $enabled) + 0,
+			radio   => ($selected eq getAccountId($account) && $enabled) + 0,
 			actions => {
 				do => {
 					player => 0,
