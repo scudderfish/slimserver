@@ -327,16 +327,29 @@ sub newsongCallback {
 
 	my $duration = $track->secs;
 	my $meta;
+	my $source = 'P';
 
 	if ( $track->remote ) {
 		my $handler = Slim::Player::ProtocolHandlers->handlerForURL($url);
-		if ( $handler && $handler->can('getMetadataFor') ) {
+
+		if ( $handler && $handler->can('audioScrobblerSource') ) {
+			$source = $handler->audioScrobblerSource( $client, $url );
+		}
+
+		if ( $handler && ( $handler->can('audioScrobblerMetadata') || $handler->can('getMetadataFor') ) ) {
 			# this plugin provides track metadata
-			$meta = $handler->getMetadataFor( $client, $url, 'forceCurrent' );
+			$meta = _handlerMetadata( $handler, $client, $url, 'forceCurrent' );
 			if ( $meta && $meta->{duration} ) {
 				$duration = $meta->{duration};
 			}
 		}
+	}
+
+	# Radio streams often report the duration of the whole programme rather
+	# than of the current track. Treat it as unknown, like for any other
+	# radio stream without duration.
+	if ( $source =~ /^[RE]$/ ) {
+		$duration = 0;
 	}
 
 	# If this is a radio track (no track length) and contains a playlist index value
@@ -400,6 +413,10 @@ sub newsongCallback {
 
 			# Save the title in the track object so we can compare it in checkScrobble
 			$track->stash->{_plugin_title} = $title;
+
+			# Remember when this radio track started, as the playlist change
+			# time is the time the radio stream started
+			$track->stash->{_plugin_start} = time() if $source =~ /^[RE]$/;
 		}
 		else {
 			main::DEBUGLOG && $log->debug("Ignoring remote URL $url");
@@ -549,14 +566,21 @@ sub checkScrobble {
 
 	my $queue = getQueue($client);
 
+	my $isRadio = $source =~ /^[RE]$/;
+
+	my $startTime = $client->currentPlaylistChangeTime();
+	if ( $isRadio && $track->can('stash') && $track->stash->{_plugin_start} ) {
+		$startTime = $track->stash->{_plugin_start};
+	}
+
 	push @{$queue}, {
 		_url => $cururl,
 		a    => uri_escape_utf8( $meta->{artist} ),
 		t    => uri_escape_utf8( $meta->{title} ),
-		i    => int( $client->currentPlaylistChangeTime() ),
+		i    => int( $startTime ),
 		o    => $source,
 		r    => $rating || '', # L for thumbs-up for Pandora/Lastfm, B for Lastfm ban, S for Lastfm skip
-		l    => ( $meta->{duration} ? int( $meta->{duration} ) : '' ),
+		l    => ( !$isRadio && $meta->{duration} ? int( $meta->{duration} ) : '' ),
 		b    => uri_escape_utf8( $meta->{album} ),
 		n    => $meta->{tracknum},
 		'm'  => ( $track->musicbrainz_id || '' ),
@@ -641,6 +665,20 @@ sub stillPlaying {
 	return 1;
 }
 
+sub _handlerMetadata {
+	my ( $handler, $client, $url, $forceCurrent ) = @_;
+
+	if ( $handler->can('audioScrobblerMetadata') ) {
+		return $handler->audioScrobblerMetadata( $client, $url, $forceCurrent );
+	}
+
+	if ( $handler->can('getMetadataFor') ) {
+		return $handler->getMetadataFor( $client, $url, $forceCurrent );
+	}
+
+	return;
+}
+
 sub _getMetadata {
 	my ($client, $track, $url) = @_;
 
@@ -662,12 +700,12 @@ sub _getMetadata {
 
 	if ( $track->remote ) {
 		my $handler = Slim::Player::ProtocolHandlers->handlerForURL( $url );
-		if ( $handler && $handler->can('getMetadataFor') ) {
+		if ( $handler && ( $handler->can('audioScrobblerMetadata') || $handler->can('getMetadataFor') ) ) {
 			# this plugin provides track metadata
-			my $meta2 = $handler->getMetadataFor( $client, $url, 'forceCurrent' );
+			my $meta2 = _handlerMetadata( $handler, $client, $url, 'forceCurrent' );
 
 			# Handler must return at least artist and title
-			unless ( $meta2->{artist} && $meta2->{title} ) {
+			unless ( $meta2 && $meta2->{artist} && $meta2->{title} ) {
 				return {
 					msg => "Protocol Handler didn't return an artist and title for $url, ignoring"
 				};
